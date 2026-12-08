@@ -4,7 +4,7 @@
   const descriptions = {
     conectividade: 'Ativação dos serviços conectados: Pareado + Pareado depois sobre o total de chassis.',
     ltsm: 'Checagem de bateria no estoque: On Time + Done Late sobre o total de chassis elegíveis.',
-    battery_check: 'Saúde da bateria na preparação do veículo novo: OK sobre o total Network.',
+    battery_check: 'Saúde da bateria na preparação do veículo novo. Chassis OK sobre o total elegível de contas Network.',
     dda: 'Jornada do veículo: média dos resultados de Recepção, Preparação e Entrega.'
   };
 
@@ -56,16 +56,20 @@
     return match ? `${match[1]}-${match[2]}` : '';
   };
   const isCurrentPeriod = (period) => Boolean(period && period === dataReferencePeriod());
-  const snapshotLabel = (snapshot, period = state.period) => snapshot === 'ytd_atual' ? 'YTD mais atual' : isCurrentPeriod(period) ? 'Mês atual (parcial)' : snapshot === 'oficial' ? 'Fechamento oficial (D+15)' : snapshot === 'parcial' ? 'Parcial' : 'Último dia do mês';
-  const snapshotShort = (snapshot, period = state.period) => snapshot === 'ytd_atual' ? 'YTD mais atual' : isCurrentPeriod(period) ? 'Mês atual (parcial)' : snapshot === 'oficial' ? 'Fechamento D+15' : snapshot === 'parcial' ? 'Parcial' : 'Último dia do mês';
+  const officialLabel = (process = state.process) => process === 'ltsm' ? 'Fechamento D+15' : 'Fechamento oficial';
+  const snapshotLabel = (snapshot, period = state.period, process = state.process) => snapshot === 'ytd_atual' ? 'YTD mais atual' : isCurrentPeriod(period) ? 'Mês atual (parcial)' : snapshot === 'oficial' ? officialLabel(process) : snapshot === 'parcial' ? 'Parcial' : 'Último dia do mês';
+  const snapshotShort = snapshotLabel;
   const bandLabel = (band) => ({good:'Enquadrado', bad:'Desenquadrado', attention:'Atenção', neutral:'Sem meta'})[band] || 'Sem meta';
   const processMeta = () => state.data.processes[state.process];
-  const selectedRegions = (row) => !row.region || state.regions.has(row.region);
+  const selectedRegions = (row) => !row.region || state.regions.has(row.region)
+    || (row.region === '-' && state.regions.size === state.data.regions.length);
+  const isNetwork = (row) => /^(grupo )?network$/i.test(String(row.group || '').trim());
+  const eligibleRankedEntity = (row) => !['dda', 'battery_check'].includes(row.process) || !isNetwork(row);
 
   // A mesma seleção de modelo é respeitada nas métricas pré-agregadas
   // (sem baixar chassis, inclusive no GitHub Pages).
   function normalizedModelName(value) {
-    return String(value || '').trim().toUpperCase().replace(/\s+/g,' ').replace(/(?:\s*\(LATAM\)|\s+MERCOSUR)$/,'').trim();
+    return (String(value ?? '').trim() || 'Não informado').toUpperCase().replace(/\s+/g,' ').replace(/(?:\s*\(LATAM\)|\s+MERCOSUR)$/,'').trim();
   }
   function metricRows() {
     return state.model ? (state.data?.model_metrics || []).filter((row) => row.model === state.model) : (state.data?.metrics || []);
@@ -104,7 +108,7 @@
         const part = parts[idx];
         let response;
         try {
-          response = await fetch(part.url);
+          response = await fetch(part.url, {cache:'no-cache'});
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           const packed = await response.json();
           results[idx] = unpackMetricPart(packed);
@@ -122,7 +126,7 @@
   }
 
   async function loadPublishedMetrics() {
-    const response = await fetch(state.data.metric_manifest || './data/metrics/manifest.json');
+    const response = await fetch(state.data.metric_manifest || './data/metrics/manifest.json', {cache:'no-cache'});
     if (!response.ok) throw new Error('Não foi possível carregar o manifesto de métricas.');
     metricManifest = await response.json();
     if (metricManifest.encoding !== 'table-v1') throw new Error('Formato de métricas não reconhecido.');
@@ -133,11 +137,7 @@
   }
 
   async function ensureModelMetrics(model) {
-    if (!model || document.body.dataset.mode !== 'github-pages' || !metricManifest) return;
-    if (modelMetricCache.has(model)) {
-      state.data.model_metrics = modelMetricCache.get(model);
-      return;
-    }
+    if (modelMetricCache.has(model)) return modelMetricCache.get(model);
     if (!modelMetricPending.has(model)) {
       const task = loadMetricDataset(metricManifest.models[model]).then(rows => {
         modelMetricCache.set(model, rows);
@@ -148,8 +148,7 @@
       modelMetricPending.set(model, task);
     }
     try {
-      const rows = await modelMetricPending.get(model);
-      if (state.model === model) state.data.model_metrics = rows;
+      return await modelMetricPending.get(model);
     } finally {
       modelMetricPending.delete(model);
     }
@@ -162,7 +161,9 @@
     selector.innerHTML = '<option value="">Todos os modelos</option>' + models.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join('');
     if (!models.includes(state.model)) state.model = '';
     selector.value = state.model;
-    $('globalModelNote').textContent = state.model ? `Filtrando somente ${state.model}, inclusive nos resumos e acumulados.` : 'Aplicado aos quatro processos e a todas as análises.';
+    selector.classList.toggle('has-model', Boolean(state.model));
+    selector.title = state.model ? `Modelo selecionado: ${state.model}` : 'Filtrar todo o relatório por modelo';
+    $('globalModelNote').textContent = state.model ? `Filtrando por ${state.model}.` : 'Todos os modelos.';
   }
 
   const ytdProcesses = new Set(['conectividade', 'ltsm']);
@@ -260,7 +261,7 @@
     if (document.body.dataset.mode === 'github-pages') {
       if (location.protocol === 'file:') throw new Error('Esta versão foi criada para publicação em GitHub Pages e precisa ser aberta por HTTP. Para uso local, utilize o HTML completo offline.');
       setProgress(true, 15, 'Preparando dashboard', 'Carregando dados agregados.');
-      const response = await fetch('./data/dashboard.json');
+      const response = await fetch('./data/dashboard.json', {cache:'no-cache'});
       if (!response.ok) throw new Error('Não foi possível carregar dashboard.json.');
       state.data = await response.json();
       if (state.data.metric_storage_mode === 'sharded-v1') {
@@ -281,7 +282,7 @@
       if (progress.status === 'error') throw new Error(progress.message || 'Falha ao carregar as bases.');
       await new Promise((resolve) => setTimeout(resolve, 400));
     }
-    state.data = await fetch('/api/dashboard').then((response) => response.json());
+    state.data = await fetch('/api/dashboard', {cache:'no-store'}).then((response) => response.json());
     setProgress(false);
     initialize();
   }
@@ -332,25 +333,23 @@
     $('entitySearch').addEventListener('input', renderSearch);
     $('globalModel')?.addEventListener('change', async (event) => {
       const request = ++modelSelectionRequest;
-      const previous = state.model;
-      state.model = event.target.value;
-      state.chassisCache.clear();
-      renderModelFilter();
-      if (state.model && metricManifest) {
-        const requested = state.model;
+      const requested = event.target.value;
+      if (requested && metricManifest) {
         $('globalModelNote').textContent = `Carregando resultados de ${requested}...`;
         try {
-          await ensureModelMetrics(requested);
+          const rows = await ensureModelMetrics(requested);
+          if (request !== modelSelectionRequest) return;
+          state.data.model_metrics = rows;
         } catch (error) {
           console.error('Erro no filtro de modelo:', error);
           if (request !== modelSelectionRequest) return;
-          state.model = previous;
           renderModelFilter();
           toast('Não foi possível carregar as métricas do modelo. Tente novamente.');
           return;
         }
       }
-      if (request !== modelSelectionRequest) return;
+      state.model = requested;
+      if (state.data?.demo_mode && !Array.isArray(state.data.chassis)) state.chassisCache.clear();
       renderModelFilter();
       renderOverview();
       renderGroupSummary();
@@ -574,8 +573,8 @@
   function renderRanking() {
     if (!state.data) return;
     const periodsSelected = selectedProcessPeriods();
-    const monthRows = activeRows(state.entityLevel).filter(selectedRegions);
-    const annualRows = rankingAnnualRows().filter(selectedRegions);
+    const monthRows = activeRows(state.entityLevel).filter(selectedRegions).filter(eligibleRankedEntity);
+    const annualRows = rankingAnnualRows().filter(selectedRegions).filter(eligibleRankedEntity);
     const selectedBuckets = new Map();
     monthRows.forEach((row) => {
       const key = entityKey(row);
@@ -617,7 +616,7 @@
     if (sortOption) sortOption.textContent = periodsSelected.length === 1 ? 'MTD' : 'Resultado selecionado';
     $('rankingTitle').textContent = `${processMeta().name} · ${state.entityLevel} · ${selectionPeriodLabel(periodsSelected)}`;
     $('rankingNote').textContent = periodsSelected.length === 1
-      ? `Volume e MTD: ${fmtPeriod(periodsSelected[0])} · ${snapshotShort(snapshotForSelectionPeriod(periodsSelected[0]), periodsSelected[0])}. ${awaitsOfficial(state.process,periodsSelected[0]) ? 'D+15 pendente: usando último dia. ' : ''}YTD ${annualLabel}: ${ytdProcesses.has(state.process) ? 'posição da base anual mais recente, limitada ao mês selecionado.' : 'bases mensais disponíveis de janeiro até o mês selecionado; resultado ponderado pelos volumes.'}`
+      ? `Volume e MTD: ${fmtPeriod(periodsSelected[0])} · ${snapshotShort(snapshotForSelectionPeriod(periodsSelected[0]), periodsSelected[0])}. ${awaitsOfficial(state.process,periodsSelected[0]) ? `${officialLabel()} pendente: usando último dia. ` : ''}YTD ${annualLabel}: ${ytdProcesses.has(state.process) ? 'posição da base anual mais recente, limitada ao mês selecionado.' : 'bases mensais disponíveis de janeiro até o mês selecionado; resultado ponderado pelos volumes.'}`
       : `Volume e resultado: ${periodsSelected.length} meses selecionados. YTD ${annualLabel}: ${ytdProcesses.has(state.process) ? 'posição da base anual mais recente, limitada ao último mês selecionado.' : 'bases mensais disponíveis de janeiro até o último mês selecionado; resultado ponderado pelos volumes.'}`;
     const cell = (row) => `<td class="metric ${row ? bandFor(state.process,row.metric) : 'neutral'}" title="${row ? `${fmtInt(row.denominator)} chassis na base` : 'Sem base disponível'}">${fmtPct(row?.metric)}</td>`;
     const shareCell = (item) => `<td title="${item.mtd ? `${fmtInt(item.mtd.denominator)} de ${fmtInt(rankingScopeVolume)} chassis elegíveis no escopo selecionado` : 'Sem volume no período selecionado'}">${item.mtd && rankingScopeVolume > 0 ? fmtPct(item.mtd.denominator / rankingScopeVolume) : '–'}</td>`;
@@ -720,11 +719,12 @@
 
   function overviewAggregates(process, level) {
     const records = [];
+    const includeUnassigned = state.overviewRegions.size === state.data.regions.length;
     [...state.overviewPeriods].sort().forEach((period) => {
       const snapshots = state.data.availability[process]?.snapshots?.[period] || [];
       if (!snapshots.length) return;
       const snapshot = preferredSnapshot(process, period);
-      metricRows().filter((row) => row.process === process && row.period === period && row.snapshot === snapshot && row.level === level && (!row.region || state.overviewRegions.has(row.region))).forEach((row) => records.push(row));
+      metricRows().filter((row) => row.process === process && row.period === period && row.snapshot === snapshot && row.level === level && (!row.region || state.overviewRegions.has(row.region) || (row.region === '-' && includeUnassigned))).forEach((row) => records.push(row));
     });
     if (level === 'Brasil') return records.length ? [combine(records, process)] : [];
     const buckets = new Map();
@@ -742,8 +742,7 @@
 
   function overviewProcessData(process) {
     const regional = overviewAggregates(process, 'Regional');
-    // Todas as regionais selecionadas: o Brasil DDA também inclui Grupo Network,
-    // que deliberadamente não possui linha regional ou de grupo.
+    // O Brasil usa o agregado de origem para incluir a regional '-' e os BIRs sem vínculo.
     const wholeBrazil = state.data.regions.every((region) => state.overviewRegions.has(region));
     const total = wholeBrazil ? overviewAggregates(process, 'Brasil')[0] || null : regional.length ? combine(regional, process) : null;
     return {total, regions:regional, groups:overviewAggregates(process, 'Grupo')};
@@ -752,7 +751,7 @@
   function overviewSelectionLabels(process) {
     const periods = [...state.overviewPeriods].filter((period) => (state.data.availability[process]?.periods || []).includes(period)).sort();
     const period = periods.length === 1 ? fmtPeriod(periods[0]) : `${periods.length} meses`;
-    const photo = periods.length === 1 ? snapshotShort(preferredSnapshot(process, periods[0]), periods[0]) : 'Melhor disponível/mês';
+    const photo = periods.length === 1 ? snapshotShort(preferredSnapshot(process, periods[0]), periods[0], process) : 'Melhor disponível/mês';
     return {periods, period, photo};
   }
 
@@ -778,12 +777,12 @@
       });
       qsa('.overview-meta>div',card).forEach(element=>{
         const label=element.querySelector('span').textContent;
-        const text=label==='Comparação' ? 'Abra a evolução dos fechamentos para comparar último dia, D+15 e YTD quando aplicável.' : label==='Fotografia' ? `Origem: ${labels.photo}.` : label==='Período' ? `Seleção: ${labels.periods.map(fmtPeriod).join(', ')}.` : info;
+        const text=label==='Comparação' ? 'Abra a evolução dos fechamentos para comparar as fotografias mensais disponíveis.' : label==='Fotografia' ? `Origem: ${labels.photo}.` : label==='Período' ? `Seleção: ${labels.periods.map(fmtPeriod).join(', ')}.` : info;
         attachOverviewHint(element,text,()=>openOverviewDrill(process,null,label==='Comparação'?'snapshots':'performance'));
       });
       const regionBox=card.querySelector('.overview-regional');
       const regions=data.regions.filter((row) => row.metric != null).sort((a,b)=>b.metric-a.metric||a.name.localeCompare(b.name));
-      const groups=data.groups.filter((row) => row.metric != null);
+      const groups=data.groups.filter((row) => row.metric != null && eligibleRankedEntity(row));
       attachOverviewHint(regionBox.firstElementChild,regions.map(r=>`${r.name}: ${fmtPct(r.metric)} · ${fmtInt(r.denominator)} chassis`).join('\n'),open);
       [[regions[0],true],[regions.at(-1),false]].forEach(([region,best])=>{
         if(!region)return;
@@ -911,8 +910,8 @@
         : row.region===entity.region&&row.bir===entity.bir),process);
       const regional=combine(groupSummarySnapshotRows(process,'Regional',row=>row.region===entity.region),process);
       const group=entity.level==='Concessionária'
-        ? combine(groupSummarySnapshotRows(process,'Grupo',row=>row.region===entity.region&&row.group===entity.group),process) : null;
-      const dealerRows=entity.level==='Grupo' ? groupSummarySnapshotRows(process,'Concessionária',row=>row.region===entity.region&&row.group===entity.group):[];
+        ? combine(groupSummarySnapshotRows(process,'Grupo',row=>row.region===(isNetwork(entity) && ['dda','battery_check'].includes(process) ? '-' : entity.region)&&row.group===entity.group),process) : null;
+      const dealerRows=entity.level==='Grupo' ? groupSummarySnapshotRows(process,'Concessionária',row=>row.region===entity.region&&row.group===entity.group&&eligibleRankedEntity(row)):[];
       const buckets=new Map();
       dealerRows.forEach(row=>{const key=row.bir||row.dealer;if(!buckets.has(key))buckets.set(key,[]);buckets.get(key).push(row);});
       const list=[...buckets.values()].map(items=>({name:items[0].dealer, bir:items[0].bir, score:combine(items,process)})).filter(item=>item.score?.metric!=null);
@@ -944,7 +943,7 @@
     const snapshots = order.filter((snapshot) => candidates.has(snapshot));
     if (state.snapshot === 'ytd_atual' && !allowYtd) state.snapshot = preferredSnapshot(state.process, state.period) || 'ultimo_dia';
     if (!snapshots.includes(state.snapshot)) state.snapshot = preferredSnapshot(state.process, state.period, state.snapshot) || snapshots[0] || 'ultimo_dia';
-    const label = (snapshot) => snapshot === 'ytd_atual' ? 'YTD mais atual' : snapshot === 'oficial' ? 'Fechamento D+15' : snapshot === 'ultimo_dia' ? (periods.length > 1 ? 'Último dia / parcial' : snapshotShort(snapshot, state.period)) : 'Parcial';
+    const label = (snapshot) => snapshot === 'ytd_atual' ? 'YTD mais atual' : snapshot === 'oficial' ? officialLabel() : snapshot === 'ultimo_dia' ? (periods.length > 1 ? 'Último dia / parcial' : snapshotShort(snapshot, state.period)) : 'Parcial';
     $('snapshotToggle').innerHTML = snapshots.map((snapshot) => `<button type="button" class="${snapshot === state.snapshot ? 'active' : ''}" data-snapshot="${snapshot}">${label(snapshot)}</button>`).join('') || '<button type="button" class="active">Sem dados</button>';
     qsa('[data-snapshot]', $('snapshotToggle')).forEach((button) => button.addEventListener('click', () => {
       state.snapshot = button.dataset.snapshot;
@@ -991,7 +990,6 @@
     if (metric == null) return 'neutral';
     const meta = state.data.processes[process];
     if (meta.target == null) return 'neutral';
-    if (process === 'dda') return metric >= meta.target ? 'good' : metric >= meta.attention ? 'attention' : 'bad';
     return metric >= meta.target ? 'good' : 'bad';
   }
 
@@ -1056,9 +1054,24 @@
 
   function renderYtdCard() {
     const card = $('ytdLiveCard');
-    const supported = ['conectividade', 'ltsm'].includes(state.process);
-    card.hidden = !supported;
-    if (!supported) return;
+    const supported = ytdProcesses.has(state.process);
+    card.hidden = !state.period;
+    if (!state.period) return;
+    if (!supported) {
+      const year = state.period.slice(0, 4);
+      const allRegions = state.regions.size === state.data.regions.length;
+      const level = isGroupReport ? 'Grupo' : allRegions ? 'Brasil' : 'Regional';
+      const scope = row => isGroupReport
+        ? row.group === state.data.group_report.group && row.region === state.data.group_report.region
+        : level === 'Brasil' || state.regions.has(row.region);
+      const rows = metricRows().filter(row => row.process === state.process && row.level === level
+        && row.period.startsWith(year + '-') && row.period <= state.period
+        && row.snapshot === preferredSnapshot(state.process, row.period) && scope(row));
+      const aggregate = combine(rows, state.process);
+      card.className = 'ytd-live-card';
+      card.innerHTML = `<div class="ytd-heading"><span>ACUMULADO MENSAL</span><h3>YTD · Jan–${fmtMonthShort(state.period)}</h3></div><div><span>Resultado YTD</span><strong class="metric ${aggregate?.band || 'neutral'}">${fmtPct(aggregate?.metric)}</strong></div><div><span>Volume</span><strong>${fmtInt(aggregate?.denominator)} chassis</strong></div><div><span>Objetivo</span><strong>${fmtPct(processMeta().target)}</strong></div>`;
+      return;
+    }
     const row = ytdRowForProcess(state.process);
     const year = dataReferencePeriod().split('-')[0] || '–';
     if (!row) {
@@ -1078,7 +1091,7 @@
     const photo = state.snapshot === 'ytd_atual' ? 'YTD mais atual' : periods.length === 1 ? snapshotLabel(snapshotForSelectionPeriod(periods[0]), periods[0]) : 'Fotografia selecionada por mês';
     $('performancePeriodTitle').textContent = `${processMeta().name} · ${selectionPeriodLabel(periods)} · ${photo}`;
     const pending = periods.some((period) => awaitsOfficial(state.process, period));
-    $('performanceRangeNote').textContent = (pending ? 'Há mês encerrado com D+15 pendente; nesses casos é utilizado o último dia. ' : '') + (processMeta().target == null ? 'Indicador sem objetivo definido' : `Objetivo do processo: ${fmtPct(processMeta().target)}`);
+    $('performanceRangeNote').textContent = (pending ? `Há mês encerrado com ${officialLabel().toLowerCase()} pendente. Nesses casos é utilizado o último dia. ` : '') + (processMeta().target == null ? 'Indicador sem objetivo definido' : `Objetivo do processo: ${fmtPct(processMeta().target)}`);
     if (isGroupReport) {
       const audience = state.data.group_report;
       const brazil = combine(activeRows('Brasil'), state.process);
@@ -1121,7 +1134,7 @@
 
   function snapshotMetricCell(row, missingText = 'Não disponível') {
     if (!row || row.metric == null) return `<td class="snapshot-na">–<small>${esc(missingText)}</small></td>`;
-    return `<td class="metric ${bandFor(state.process, row.metric)}">${fmtPct(row.metric)}<small>${fmtInt(row.denominator)} chassis${row.provisional ? ' · último dia; D+15 pendente' : ''}</small></td>`;
+    return `<td class="metric ${bandFor(state.process, row.metric)}">${fmtPct(row.metric)}<small>${fmtInt(row.denominator)} chassis${row.provisional ? ` · último dia, ${officialLabel().toLowerCase()} pendente` : ''}</small></td>`;
   }
 
   function snapshotDeltaCell(value, missingText = 'Sem comparação') {
@@ -1152,7 +1165,7 @@
       const points = comparisons.map((item, index) => ({index, value:item[definition.key]?.metric})).filter((point) => point.value != null);
       if (!points.length) return '';
       const polyline = points.map((point) => `${x(point.index)},${y(point.value)}`).join(' ');
-      return `<polyline fill="none" stroke="${definition.color}" stroke-width="3" ${definition.dash ? `stroke-dasharray="${definition.dash}"` : ''} points="${polyline}"/>${points.map((point) => `<circle cx="${x(point.index)}" cy="${y(point.value)}" r="${comparisons[point.index].period === state.period ? 6 : 4.5}" fill="${definition.color}" stroke="#fff" stroke-width="2"><title>${esc(definition.label)}${comparisons[point.index][definition.key]?.provisional ? ' (último dia; D+15 pendente)' : ''} · ${fmtPeriod(comparisons[point.index].period)} · ${fmtPct(point.value)}</title></circle>`).join('')}`;
+      return `<polyline fill="none" stroke="${definition.color}" stroke-width="3" ${definition.dash ? `stroke-dasharray="${definition.dash}"` : ''} points="${polyline}"/>${points.map((point) => `<circle cx="${x(point.index)}" cy="${y(point.value)}" r="${comparisons[point.index].period === state.period ? 6 : 4.5}" fill="${definition.color}" stroke="#fff" stroke-width="2"><title>${esc(definition.label)}${comparisons[point.index][definition.key]?.provisional ? ` (último dia, ${officialLabel().toLowerCase()} pendente)` : ''} · ${fmtPeriod(comparisons[point.index].period)} · ${fmtPct(point.value)}</title></circle>`).join('')}`;
     }).join('');
     const monthLabels = comparisons.map((item, index) => `<text x="${x(index)}" y="${height - 14}" text-anchor="middle" font-weight="${item.period === state.period ? '900' : '600'}">${fmtMonthShort(item.period)}</text>`).join('');
     element.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Comparação das fotografias mensais">${grid}${selectedMark}${targetLine}${seriesMarkup}${monthLabels}</svg>`;
@@ -1164,10 +1177,10 @@
     const periods = selectedProcessPeriods();
     const supportsD15 = state.process !== 'conectividade';
     const supportsYtd = ['conectividade', 'ltsm'].includes(state.process);
-    $('snapshotHistoryNote').innerHTML = '<span>i</span><p>' + (state.process === 'conectividade' ? '<strong>YTD mais atual</strong> mostra cada mês recalculado pela última base anual recebida, comparado ao último dia. O mês atual usa a última parcial. Conectividade não utiliza D+15.' : supportsYtd ? '<strong>YTD mais atual</strong> mostra cada mês recalculado pela última base anual recebida. O mês atual usa a última parcial. D+15 pendente usa o último dia provisoriamente; a origem permanece identificada.' : `${processMeta().name} compara último dia e D+15. O mês atual usa a última parcial. Enquanto o D+15 não estiver disponível, exibimos o último dia identificado como provisório.`) + '</p>';
+    $('snapshotHistoryNote').innerHTML = '<span>i</span><p>' + (state.process === 'conectividade' ? '<strong>YTD mais atual</strong> mostra cada mês recalculado pela última base anual recebida, comparado ao último dia. O mês atual usa a última parcial. Conectividade não utiliza D+15.' : supportsYtd ? '<strong>YTD mais atual</strong> mostra cada mês recalculado pela última base anual recebida. O mês atual usa a última parcial. D+15 pendente usa o último dia provisoriamente; a origem permanece identificada.' : `${processMeta().name} compara o último dia, a parcial disponível e o fechamento oficial de cada mês.`) + '</p>';
     const comparisons = periods.map((period) => ({
       period,
-      lastDay:isCurrentPeriod(period) ? snapshotHistoryRow(period, preferredSnapshot(state.process,period)) : snapshotHistoryRow(period, 'ultimo_dia'),
+      lastDay:isCurrentPeriod(period) ? snapshotHistoryRow(period, preferredSnapshot(state.process,period)) : (snapshotHistoryRow(period, 'ultimo_dia') || (['dda','battery_check'].includes(state.process) ? snapshotHistoryRow(period, 'parcial') : null)),
       d15:!isCurrentPeriod(period) && supportsD15 ? (snapshotHistoryRow(period, 'oficial') || provisionalRow(snapshotHistoryRow(period, 'ultimo_dia'))) : null,
       ytd:supportsYtd ? snapshotHistoryRow(period, 'ytd_atual') : null
     }));
@@ -1176,15 +1189,15 @@
     const totalDelta = !latestAvailable?.provisional && !isCurrentPeriod(selected.period) && selected.lastDay?.metric != null && latestAvailable?.metric != null ? latestAvailable.metric - selected.lastDay.metric : null;
     const cards = [
       {label:isCurrentPeriod(selected.period) ? 'Mês atual · parcial' : 'Último dia do mês', row:selected.lastDay, color:'#6f747a', missing:isCurrentPeriod(selected.period) ? 'Mês ainda em andamento' : 'Base não disponível'},
-      {label:'Fechamento D+15', row:selected.d15, color:'#c3a400', missing:supportsD15 ? (isCurrentPeriod(selected.period) ? 'Ainda não aplicável' : 'Base não disponível') : 'Não se aplica'},
+      {label:officialLabel(), row:selected.d15, color:'#c3a400', missing:supportsD15 ? (isCurrentPeriod(selected.period) ? 'Ainda não aplicável' : 'Base não disponível') : 'Não se aplica'},
       {label:'YTD mais atual', row:selected.ytd, color:processMeta().color, missing:supportsYtd ? 'Base YTD não disponível' : 'Não se aplica'},
       {label:'Variação total', delta:totalDelta, color:'#111', missing:isCurrentPeriod(selected.period) ? 'Aguardando fechamento' : 'Sem fotografias comparáveis'}
     ];
-    $('snapshotSummaryCards').innerHTML = cards.filter((card) => !(card.label === 'Fechamento D+15' && !supportsD15) && !(card.label === 'YTD mais atual' && !supportsYtd)).map((card) => {
+    $('snapshotSummaryCards').innerHTML = cards.filter((card) => !(card.label === officialLabel() && !supportsD15) && !(card.label === 'YTD mais atual' && !supportsYtd)).map((card) => {
       const available = card.row?.metric != null || card.delta != null;
       const value = card.delta != null ? fmtPp(card.delta) : card.row?.metric != null ? fmtPct(card.row.metric) : 'Indisponível';
       const valueClass = card.delta != null ? deltaClass(card.delta) : card.row ? `metric ${bandFor(state.process, card.row.metric)}` : '';
-      const detail = card.row ? `${fmtInt(card.row.denominator)} chassis${card.row.provisional ? ' · último dia; D+15 pendente' : ''}` : card.delta != null ? 'Da primeira à fotografia mais recente' : card.missing;
+      const detail = card.row ? `${fmtInt(card.row.denominator)} chassis${card.row.provisional ? ` · último dia, ${officialLabel().toLowerCase()} pendente` : ''}` : card.delta != null ? 'Da primeira à fotografia mais recente' : card.missing;
       return `<article class="snapshot-summary-card ${available ? '' : 'unavailable'}" style="--snapshot-color:${card.color}"><span>${esc(card.label)}</span><strong class="${valueClass}">${value}</strong><small>${esc(detail)}</small></article>`;
     }).join('');
 
@@ -1192,15 +1205,15 @@
     $('snapshotHistoryTitle').textContent = `${processMeta().name} · ${state.snapshotScope} · ${selectionPeriodLabel(periods)}`;
     const series = [
       {key:'lastDay', label:'Último dia / mês atual parcial', color:'#6f747a'},
-      ...(supportsD15 ? [{key:'d15', label:'Fechamento D+15', color:'#c3a400'}] : []),
+      ...(supportsD15 ? [{key:'d15', label:officialLabel(), color:'#c3a400'}] : []),
       ...(supportsYtd ? [{key:'ytd', label:`YTD mais atual · ${extraction}`, color:processMeta().color, dash:'8 5'}] : [])
     ];
     $('snapshotHistoryLegend').innerHTML = series.map((item) => `<span class="snapshot-legend-item"><i style="--legend-color:${item.color}"></i>${esc(item.label)}</span>`).join('');
 
     let head = '<thead><tr><th>Mês de referência</th><th>Último dia / parcial</th>';
-    if (supportsD15) head += '<th>Fechamento D+15</th>';
+    if (supportsD15) head += `<th>${officialLabel()}</th>`;
     if (supportsYtd) head += '<th>YTD mais atual</th>';
-    if (supportsD15) head += '<th>Δ D+15 × último dia</th>';
+    if (supportsD15) head += `<th>Δ ${officialLabel()} × último dia / parcial</th>`;
     if (supportsD15 && supportsYtd) head += '<th>Δ YTD × D+15</th>';
     if (supportsYtd) head += '<th>Δ YTD × último dia</th>';
     head += '</tr></thead>';
@@ -1211,9 +1224,9 @@
       let cells = snapshotMetricCell(item.lastDay, isCurrentPeriod(item.period) ? 'Mês em andamento' : 'Base não encontrada');
       if (supportsD15) cells += snapshotMetricCell(item.d15, isCurrentPeriod(item.period) ? 'Ainda não aplicável' : 'Base não encontrada');
       if (supportsYtd) cells += snapshotMetricCell(item.ytd, 'Base YTD não encontrada');
-      if (supportsD15) cells += snapshotDeltaCell(deltaD15, isCurrentPeriod(item.period) ? 'Ainda não aplicável' : (item.d15?.provisional ? 'D+15 pendente' : 'Sem par de bases'));
-      if (supportsD15 && supportsYtd) cells += snapshotDeltaCell(deltaYtdD15, isCurrentPeriod(item.period) ? 'Ainda não aplicável' : (item.d15?.provisional ? 'D+15 pendente' : 'Sem par de bases'));
-      if (supportsYtd) cells += snapshotDeltaCell(deltaYtdLast, isCurrentPeriod(item.period) ? 'Aguardando fechamento' : (item.d15?.provisional ? 'D+15 pendente' : 'Sem par de bases'));
+      if (supportsD15) cells += snapshotDeltaCell(deltaD15, isCurrentPeriod(item.period) ? 'Ainda não aplicável' : (item.d15?.provisional ? `${officialLabel()} pendente` : 'Sem par de bases'));
+      if (supportsD15 && supportsYtd) cells += snapshotDeltaCell(deltaYtdD15, isCurrentPeriod(item.period) ? 'Ainda não aplicável' : (item.d15?.provisional ? `${officialLabel()} pendente` : 'Sem par de bases'));
+      if (supportsYtd) cells += snapshotDeltaCell(deltaYtdLast, isCurrentPeriod(item.period) ? 'Aguardando fechamento' : (item.d15?.provisional ? `${officialLabel()} pendente` : 'Sem par de bases'));
       return `<tr class="${item.period === state.period ? 'current-period' : ''}"><td>${fmtPeriod(item.period)}<small>${isCurrentPeriod(item.period) ? 'mês em andamento' : 'mês encerrado'}</small></td>${cells}</tr>`;
     }).join('');
     $('snapshotHistoryTable').innerHTML = head + `<tbody>${body || '<tr><td colspan="7">Nenhum mês disponível.</td></tr>'}</tbody>`;
@@ -1222,7 +1235,7 @@
 
   function summaryMarkup(row, scope) {
     const delta = row.closing_delta;
-    const deltaText = state.process === 'conectividade' ? 'D+15 não se aplica' : isCurrentPeriod(state.period) ? 'Mês atual em andamento' : delta == null ? 'Sem comparação entre fotografias' : `Variação D+15: ${fmtPp(delta)}`;
+    const deltaText = state.process === 'conectividade' ? 'D+15 não se aplica' : isCurrentPeriod(state.period) ? 'Mês atual em andamento' : delta == null ? 'Sem comparação entre fotografias' : `Variação no fechamento: ${fmtPp(delta)}`;
     let cells;
     if (state.process === 'dda') {
       const labels = {reception:'Recepção', preparation:'Preparação', delivery:'Entrega'};
@@ -1348,7 +1361,7 @@
   function componentTargetRule(process, key) {
     const meta = state.data.processes[process];
     if (!meta || meta.target == null) return null;
-    if (process === 'dda') return {direction:'higher', target:meta.target, attention:meta.attention};
+    if (process === 'dda') return {direction:'higher', target:meta.target, attention:null};
     if (key === 'result' || key === 'ok') return {direction:'higher', target:meta.target, attention:meta.attention};
     if ((process === 'conectividade' && key === 'not_paired') || (process === 'battery_check' && key === 'ko') || (process === 'ltsm' && key === 'not_done')) return {direction:'lower', target:1 - meta.target, attention:null};
     return null;
@@ -1419,7 +1432,7 @@
     const records = [];
     periods.forEach((period) => {
       const snapshot = snapshotForPeriod(period);
-      metricRows().filter((row) => row.process === state.process && row.period === period && row.snapshot === snapshot && row.level === state.entityLevel && selectedRegions(row)).forEach((row) => records.push(row));
+      metricRows().filter((row) => row.process === state.process && row.period === period && row.snapshot === snapshot && row.level === state.entityLevel && selectedRegions(row) && eligibleRankedEntity(row)).forEach((row) => records.push(row));
     });
     const entities = new Map();
     records.forEach((row) => {
@@ -1480,7 +1493,7 @@
 
   function renderTopFlop() {
     if (!state.data) return;
-    const rows = groupCombinedRows(activeRows(state.entityLevel).filter(selectedRegions), state.entityLevel).filter((row) => row.metric != null);
+    const rows = groupCombinedRows(activeRows(state.entityLevel).filter(selectedRegions).filter(eligibleRankedEntity), state.entityLevel).filter((row) => row.metric != null);
     const top = rows.slice().sort((a, b) => b.metric - a.metric || b.denominator - a.denominator || a.name.localeCompare(b.name)).slice(0, 20);
     const flop = rows.slice().sort((a, b) => a.metric - b.metric || b.denominator - a.denominator || a.name.localeCompare(b.name)).slice(0, 20);
     const periodLabel = selectionPeriodLabel();
@@ -1565,7 +1578,7 @@
     if (state.chassisPending.has(key)) return state.chassisPending.get(key);
     const task = (async () => {
       if (!state.chassisManifest) {
-        const response = await fetch('./data/chassis/manifest.json');
+        const response = await fetch('./data/chassis/manifest.json', {cache:'no-cache'});
         if (!response.ok) throw new Error('Não foi possível carregar o manifesto de chassis.');
         state.chassisManifest = await response.json();
       }
@@ -1576,7 +1589,7 @@
       for (const part of entry.parts) {
         let response;
         try {
-          response=await fetch(part.url);
+          response=await fetch(part.url, {cache:'no-cache'});
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
         } catch (error) { console.error('Falha ao carregar arquivo de chassis:',part.url,error); throw error; }
         const packed=await response.json();
@@ -1601,6 +1614,10 @@
     const denominator = Number(row[`${module}_den`] || 0);
     if (!numerator && !denominator) return null;
     const label = {preparation:'Preparação', delivery:'Entrega', reception:'Recepção'}[module];
+    if (row.format === 'nova') {
+      const executors = (row[`${module}_executors`] || []).map(({bir,dealer}) => dealer ? `${dealer} (${bir})` : bir);
+      return {...row, status:numerator ? 'OK' : 'NOK', detail:executors.join(' · ')};
+    }
     return {...row,
       status: denominator === 0 ? 'Sem evento global' : numerator ? 'OK' : 'NOK',
       detail: `${label}: ${numerator}/${denominator} ocorrências (realizadas / globais)`};
@@ -1650,17 +1667,32 @@
     $('chassisStatus').value=statuses.includes(previousStatus)?previousStatus:'';
     $('chassisRegion').innerHTML='<option value="">Todas</option>'+state.data.regions.map((region)=>`<option value="${region}">${region}</option>`).join('');
     $('chassisRegion').value=state.data.regions.includes(previousRegion)?previousRegion:'';
+    const isDda = state.process === 'dda';
+    const isBc = state.process === 'battery_check';
+    const flagsDda = isDda && rows.some(row => row.format === 'nova');
+    const anyDates = rows.some(row => row.date);
+    $('chassisDateFromLabel').hidden = $('chassisDateToLabel').hidden = isDda && !anyDates;
     const normalize=(value)=>String(value||'').toLocaleLowerCase('pt-BR');
-    const status=$('chassisStatus').value, from=$('chassisDateFrom').value, to=$('chassisDateTo').value, region=$('chassisRegion').value;
+    const status=$('chassisStatus').value, from=anyDates ? $('chassisDateFrom').value : '',
+      to=anyDates ? $('chassisDateTo').value : '', region=$('chassisRegion').value;
     const group=normalize($('chassisGroup').value), dealer=normalize($('chassisDealer').value), vin=normalize($('chassisVin').value);
-    const filtered=rows.filter((row)=>(!status||row.status===status)&&(!from||row.date>=from)&&(!to||row.date<=to)&&(!region||row.region===region)&&(!group||normalize(row.group).includes(group))&&(!dealer||normalize(`${row.dealer} ${row.bir}`).includes(dealer))&&(!vin||normalize(row.vin).includes(vin)));
+    const filtered=rows.filter((row)=>(!status||row.status===status)&&(!from||row.date>=from)&&(!to||(row.date && row.date<=to))&&(!region||row.region===region)&&(!group||normalize(row.group).includes(group))&&(!dealer||normalize(`${row.dealer} ${row.bir}`).includes(dealer))&&(!vin||normalize(row.vin).includes(vin)));
     $('chassisVisibleCount').textContent=fmtInt(filtered.length);
     const sourceNote = state.data.demo_mode ? 'Nesta demonstração, os registros são artificiais.' : 'Registros carregados das bases do processo.';
     const photo = state.snapshot === 'ytd_atual' ? 'YTD mais atual' : selectedProcessPeriods().length === 1 ? snapshotLabel(snapshotForSelectionPeriod(state.period),state.period) : 'fotografia aplicada por mês';
     $('chassisNote').textContent=`${processMeta().name} · ${selectionPeriodLabel()} · ${photo} · ${state.process === 'dda' ? {preparation:'Preparação',delivery:'Entrega',reception:'Recepção'}[state.ddaChassisModule] + ' · ' : ''}${fmtInt(filtered.length)} de ${fmtInt(rows.length)} chassis. ${sourceNote}`;
-    const head='<thead><tr><th>Chassi</th><th>Data</th><th>Status</th><th>Detalhe</th><th>Modelo</th><th>Grupo</th><th>Concessionária</th><th>BIR</th><th>Regional</th></tr></thead>';
-    const body=filtered.map((row)=>`<tr><td>${esc(row.vin)}</td><td>${new Date(`${row.date}T12:00:00`).toLocaleDateString('pt-BR')}</td><td><span class="status-pill ${chassisStatusBand(row.status)}">${esc(row.status)}</span></td><td>${esc(row.detail||'–')}</td><td>${esc(row.model||'–')}</td><td>${esc(row.group)}</td><td>${esc(row.dealer)}</td><td>${esc(row.bir)}</td><td>${esc(row.region)}</td></tr>`).join('');
-    $('chassisTable').innerHTML=head+`<tbody>${body||'<tr><td colspan="9">Nenhum chassi corresponde aos filtros selecionados.</td></tr>'}</tbody>`;
+    const dateHeading = isDda ? 'Mês de referência' : isBc ? 'Data de entrega' : 'Data';
+    const mixedDda = flagsDda && rows.some(row => row.format !== 'nova');
+    const detailHeading = flagsDda ? (mixedDda ? 'Lojas executoras / detalhe histórico' : 'Lojas executoras')
+      : isBc && rows.some(row => row.format === 'nova') ? 'Motivo NOK' : 'Detalhe';
+    const bcHead = isBc ? '<th>Mês de referência</th><th>Diferença (dias)</th>' : '';
+    const head=`<thead><tr><th>Chassi</th><th>${dateHeading}</th><th>Status</th><th>${detailHeading}</th><th>Modelo</th>${bcHead}<th>Grupo</th><th>${isDda ? 'Concessionária responsável' : 'Concessionária'}</th><th>BIR</th><th>Regional</th></tr></thead>`;
+    const body=filtered.map((row)=>{
+      const date = isDda ? fmtPeriod(row.period) : row.date ? new Date(`${row.date}T12:00:00`).toLocaleDateString('pt-BR') : '–';
+      const bcCells = isBc ? `<td>${fmtPeriod(row.period)}</td><td>${esc(row.difference_days || '–')}</td>` : '';
+      return `<tr><td>${esc(row.vin)}</td><td>${date}</td><td><span class="status-pill ${chassisStatusBand(row.status)}">${esc(row.status)}</span></td><td>${esc((isBc && row.format === 'nova' ? row.nok_reason : row.detail) || '–')}</td><td>${esc(row.model||'–')}</td>${bcCells}<td>${esc(row.group)}</td><td>${esc(row.dealer)}</td><td>${esc(row.bir)}</td><td>${esc(row.region)}</td></tr>`;
+    }).join('');
+    $('chassisTable').innerHTML=head+`<tbody>${body||`<tr><td colspan="${isBc ? 11 : 9}">Nenhum chassi corresponde aos filtros selecionados.</td></tr>`}</tbody>`;
   }
 
   function availableEntities() {
@@ -1785,7 +1817,7 @@
     const result = await promise;
     if (!result.ok) { setProgress(false); toast(result.error || 'Falha ao recarregar.'); return; }
     window.INLINE_PAYLOAD = null;
-    state.data = await fetch('/api/dashboard').then((response) => response.json());
+    state.data = await fetch('/api/dashboard', {cache:'no-store'}).then((response) => response.json());
     setProgress(false);
     state.selectedEntity = null;
     state.chassisCache.clear();

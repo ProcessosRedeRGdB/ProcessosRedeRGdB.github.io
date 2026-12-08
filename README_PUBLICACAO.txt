@@ -8,3 +8,4 @@ PUBLICAÇÃO NO GITHUB PAGES
 6. Não abra index.html por duplo clique (file://); esta versão requer HTTP.
 7. Para uso local sem servidor utilize HTML completo (offline).
 8. ATENÇÃO: se os chassis foram incluídos, VINs ficam acessíveis em arquivos estáticos a todos com acesso ao site.
+9. NÃO altere os caminhos ou remova a pasta data/metrics/: os resultados são carregados em partes.

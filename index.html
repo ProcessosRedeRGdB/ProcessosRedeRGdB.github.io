@@ -42,6 +42,7 @@
     
 
     <main>
+      <div class="report-navigation">
       <nav id="processTabs" class="tabs process-tabs" aria-label="Processos">
         <button type="button" class="process-tab active" data-page="overview">Resumo dos Processos</button>
         <button type="button" class="process-tab" data-process="conectividade">Conectividade</button>
@@ -50,11 +51,13 @@
         <button type="button" class="process-tab" data-process="ltsm">LTSM</button>
         <button type="button" class="process-tab" data-page="group-summary">Resumo KPIs Grupo/Concessionária</button>
       </nav>
-      <section class="model-global-toolbar" aria-label="Filtro de modelo para todo o relatório">
-        <label for="globalModel">Modelo do veículo</label>
-        <select id="globalModel"><option value="">Todos os modelos</option></select>
-        <span id="globalModelNote">Aplicado aos quatro processos e a todas as análises.</span>
-      </section>
+      
+        <div class="model-filter">
+          <select id="globalModel" aria-label="Modelo do veículo em todo o relatório" title="Filtrar todo o relatório por modelo"><option value="">Todos os modelos</option></select>
+          <span id="globalModelNote" class="visually-hidden" role="status"></span>
+        </div>
+      
+      </div>
 
       <section id="processOverview" class="overview-workspace">
         <div class="overview-intro">
@@ -76,7 +79,7 @@
         <div id="overviewCards" class="overview-grid"></div>
         <div class="overview-note">
           <span class="overview-note-mark">i</span>
-          <p>O mês em andamento é identificado como parcial. Nos meses encerrados, DDA, LTSM e Battery Check priorizam o fechamento D+15; Conectividade não utiliza D+15.</p>
+          <p>O mês em andamento usa a parcial disponível. Nos meses encerrados, o painel prioriza o fechamento oficial disponível de cada processo.</p>
         </div>
       </section>
 
@@ -94,7 +97,7 @@
           <div class="overview-filter-group group-summary-months"><span>Meses</span><div id="groupSummaryMonths" class="overview-filter-chips"></div></div>
         </section>
         <div id="groupSummaryCards" class="overview-grid"></div>
-        <div class="overview-note"><span class="overview-note-mark">i</span><p>Os resultados da entidade, do grupo e da regional usam os mesmos meses e fotografias, com o filtro de modelo quando selecionado. Grupo Network contribui apenas para o Brasil.</p></div>
+        <div class="overview-note"><span class="overview-note-mark">i</span><p>Os resultados da entidade, do grupo e da regional usam os mesmos meses e fotografias, com o filtro de modelo quando selecionado. No DDA e no Battery Check, o Grupo Network entra no Brasil e suas lojas cadastradas em R1 a R4 entram nas respectivas regionais.</p></div>
       </section>
 
       <section id="processWorkspace" class="process-workspace" hidden>
@@ -225,8 +228,8 @@
           </div>
           <div class="chassis-filters">
             <label>Status<select id="chassisStatus"><option value="">Todos</option></select></label>
-            <label>Data inicial<input id="chassisDateFrom" type="date"></label>
-            <label>Data final<input id="chassisDateTo" type="date"></label>
+            <label id="chassisDateFromLabel">Data inicial<input id="chassisDateFrom" type="date"></label>
+            <label id="chassisDateToLabel">Data final<input id="chassisDateTo" type="date"></label>
             <label>Regional<select id="chassisRegion"><option value="">Todas</option></select></label>
             <label>Grupo<input id="chassisGroup" type="search" placeholder="Digite parte do grupo"></label>
             <label>Concessionária<input id="chassisDealer" type="search" placeholder="Nome ou BIR"></label>
@@ -239,7 +242,7 @@
       </section>
     </main>
 
-    <footer><span>Dashboard de Processos Renault</span><strong id="footerVersion">v1.5.10</strong></footer>
+    <footer><span>Dashboard de Processos Renault</span><strong id="footerVersion">v1.5.14</strong></footer>
   </div>
 
   <dialog id="diagnosticsDialog" class="diagnostics-dialog">
@@ -252,6 +255,6 @@
 
   <div id="overviewTooltip" role="tooltip" hidden></div>
   <div id="toast" class="toast" role="status"></div>
-  <script>window.INLINE_PAYLOAD=null;</script><script src="./assets/dashboard.js"></script>
+  <script>window.INLINE_PAYLOAD=null;</script><script src="./assets/dashboard.js?v=1.5.14"></script>
 </body>
 </html>

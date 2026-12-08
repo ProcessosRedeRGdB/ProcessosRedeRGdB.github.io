@@ -343,7 +343,7 @@ footer strong{color:var(--text)}
   .report-actions{display:grid;grid-template-columns:repeat(2,1fr)}.ranking-title{text-align:left}.search-results{max-height:170px}
 }
 @media print{
-  body:before,.filter-bar,.process-tabs,.subtabs,.copy-image,.progress-overlay,.toast{display:none!important}
+  body:before,.filter-bar,.report-navigation,.subtabs,.copy-image,.progress-overlay,.toast{display:none!important}
   .wrap{max-width:none;padding:0}.report-header,.process-workspace{box-shadow:none}.view-panel{display:block!important;break-after:page;margin-top:20px}.table-wrap{max-height:none;overflow:visible}
 }
 
@@ -386,11 +386,13 @@ footer strong{color:var(--text)}
 @media(max-width:560px){.chassis-filters{grid-template-columns:1fr}.overview-topflop-grid{grid-template-columns:1fr}.overview-topflop-column{grid-column:1}.overview-filter-chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:3px}}
 
 /* v1.5.6 · filtro global de modelo, consulta dos módulos DDA e resumo por entidade */
-.model-global-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--border);border-radius:11px;padding:11px 15px;background:#fff;box-shadow:var(--shadow);margin-top:-5px;margin-bottom:12px}
-.model-global-toolbar label{font-size:11px;font-weight:850;color:var(--text);white-space:nowrap}
-.model-global-toolbar select,.group-summary-filters select,.group-summary-filters input{min-height:37px;max-width:100%;padding:7px 10px;border:1px solid var(--border-hi);border-radius:8px;background:#fff;color:var(--text);font:650 12px "Nouvel R",Arial,sans-serif}
-.model-global-toolbar select{min-width:200px;max-width:340px;flex:1}
-.model-global-toolbar span{color:var(--muted);font-size:11px}
+.report-navigation{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;margin:18px 0}
+.report-navigation .process-tabs{margin:0}
+.model-filter{margin-inline-start:auto;max-width:100%}
+.model-filter select{width:158px;max-width:100%;min-height:32px;padding:4px 7px;border:1px solid var(--border-hi);border-radius:6px;background:var(--surface);color:var(--neutral);font-size:12px;cursor:pointer;text-overflow:ellipsis}
+.model-filter select:hover,.model-filter select:focus-visible,.model-filter select.has-model{color:var(--text);border-color:var(--muted)}
+.visually-hidden{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.group-summary-filters select,.group-summary-filters input{min-height:37px;max-width:100%;padding:7px 10px;border:1px solid var(--border-hi);border-radius:8px;background:#fff;color:var(--text);font:650 12px "Nouvel R",Arial,sans-serif}
 .group-summary-filters{grid-template-columns:150px minmax(160px,1fr) minmax(240px,1.5fr);gap:13px}
 .group-summary-filters>.overview-filter-group{min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:7px}
 .group-summary-filters>.overview-filter-group>label{font-size:10px;font-weight:800;color:var(--muted);text-transform:uppercase}
@@ -404,7 +406,7 @@ footer strong{color:var(--text)}
 .dda-module-tabs button{padding:8px 15px;border-radius:9px;border:1px solid var(--border-hi);background:#fff;font:800 12px "Nouvel R",Arial,sans-serif;cursor:pointer}
 .dda-module-tabs button.active{background:#101010;border-color:#101010;color:#fff}
 @media(max-width:820px){.group-summary-filters{grid-template-columns:1fr 1fr}.group-summary-filters>.overview-filter-group:nth-child(3){grid-column:1/-1}}
-@media(max-width:560px){.group-summary-filters{grid-template-columns:1fr}.group-summary-filters>.overview-filter-group:nth-child(3){grid-column:auto}.model-global-toolbar select{min-width:0;flex-basis:100%}}
+@media(max-width:560px){.group-summary-filters{grid-template-columns:1fr}.group-summary-filters>.overview-filter-group:nth-child(3){grid-column:auto}.report-navigation{margin:10px 0}}
 
 .font-warning{position:relative;z-index:50;background:#fff3d2;color:#26221c;border-bottom:2px solid #c09a20;padding:10px 20px;text-align:center;font:500 12px Arial,sans-serif}
 
